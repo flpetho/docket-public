@@ -206,6 +206,19 @@ test('doctor never prints a credential when the bucket read fails, and truncates
   assert.ok(reason.length <= 300, `the reason must be truncated by safeError, got ${reason.length}`)
 })
 
+test('doctor names the network reason when the bucket read fails', async () => {
+  const s = await sandbox()
+  await runCli(['init', '--name', 'Offline'], s)
+  const cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
+  const inboxClient = async () => ({
+    readBuckets: async () => {
+      throw new TypeError('fetch failed', { cause })
+    },
+  })
+  await runCli(['doctor'], { ...s, inboxClient })
+  assert.ok(s.lines.includes('\ncould not read buckets: fetch failed — read ECONNRESET'), s.output())
+})
+
 test('a corrupt registry exits 1 through the catch instead of rejecting', async () => {
   const s = await sandbox()
   await writeFile(s.registryFile, 'not json at all')
@@ -270,6 +283,55 @@ test('a failing drain records the actionable reason byte-for-byte', async () => 
     await runCli(['drain'], { ...s, inboxClient })
     const status = JSON.parse(await readFile(join(home, '.docket', 'drain-status.json'), 'utf8'))
     assert.equal(status.lastError, 'token expired', 'doctor reads this back — over-redaction defeats it')
+  } finally {
+    process.env.HOME = realHome
+  }
+})
+
+// Node's fetch throws a bare "fetch failed" and puts the reason in `cause`.
+// 232 runs of the live drain logged only those two words (2026-12-17), so a
+// DNS failure, a dropped connection and a timeout all read the same.
+const networkFailure = (cause) => new TypeError('fetch failed', { cause })
+const withCode = (message, code) => Object.assign(new Error(message), { code })
+
+test('a failing drain records and logs the network reason that fetch hides in cause', async () => {
+  const s = await sandbox()
+  const home = await mkdtemp(join(tmpdir(), 'docket-drain-status-'))
+  const realHome = process.env.HOME
+  process.env.HOME = home
+  try {
+    const error = networkFailure(withCode('getaddrinfo ENOTFOUND api.github.com', 'ENOTFOUND'))
+    const inboxClient = async () => ({
+      readBuckets: async () => {
+        throw error
+      },
+    })
+    const code = await runCli(['drain'], { ...s, inboxClient })
+    assert.equal(code, 1)
+    const want = 'fetch failed — getaddrinfo ENOTFOUND api.github.com'
+    const status = JSON.parse(await readFile(join(home, '.docket', 'drain-status.json'), 'utf8'))
+    assert.equal(status.lastError, want, 'doctor reads this back')
+    assert.ok(s.lines.includes(`drain failed: ${want}`), s.output())
+  } finally {
+    process.env.HOME = realHome
+  }
+})
+
+test('a credential inside the cause is redacted on both the log and the status file', async () => {
+  const s = await sandbox()
+  const home = await mkdtemp(join(tmpdir(), 'docket-drain-status-'))
+  const realHome = process.env.HOME
+  process.env.HOME = home
+  try {
+    const token = `ghp_${'Zz9Xx8Cc'.repeat(4)}`
+    const inboxClient = async () => {
+      throw networkFailure(new Error(`refused for token ${token}`))
+    }
+    await runCli(['drain'], { ...s, inboxClient })
+    const status = JSON.parse(await readFile(join(home, '.docket', 'drain-status.json'), 'utf8'))
+    assert.ok(!s.output().includes(token), 'the log must not carry the credential')
+    assert.ok(!status.lastError.includes(token), 'the status file must not carry the credential')
+    assert.match(s.output(), /cannot reach the inbox repo: fetch failed — .*\[redacted\]/)
   } finally {
     process.env.HOME = realHome
   }

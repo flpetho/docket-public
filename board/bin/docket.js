@@ -40,6 +40,7 @@ import {
   drainStatusPath,
   drainTarget,
   installDrain,
+  describeError,
   redactSecrets,
   safeError,
   uninstallDrain,
@@ -239,7 +240,7 @@ async function doctor(argv, { registryFile, log, inboxClient }) {
       log('telegram bucket → board')
       log('  no inbox repo configured — the capture pipe is optional, see INSTALL.md')
     } else {
-      log(`\ncould not read buckets: ${safeError(error.message)}`)
+      log(`\ncould not read buckets: ${safeError(describeError(error))}`)
     }
   }
   return 0
@@ -276,7 +277,7 @@ async function drainCommand(argv, { registryFile, log, inboxClient }) {
   // A dry run must never record a success — it did not do anything.
   const record = (patch) => (dryRun ? Promise.resolve() : drainStatus.write(home, patch))
   const failed = async (error, prefix) => {
-    const reason = safeError(error.message)
+    const reason = safeError(describeError(error))
     await record({ lastFailureAt: new Date().toISOString(), lastError: reason })
     log(`${prefix}: ${reason}`)
     return 1

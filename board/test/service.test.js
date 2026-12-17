@@ -10,6 +10,7 @@ import {
   pushPlistXml,
   drainState,
   installDrain,
+  describeError,
   safeError,
   uninstallDrain,
   describeState,
@@ -483,6 +484,48 @@ test('a credential straddling the 300-character cut never leaks a fragment', () 
 
 test('safeError handles nothing at all', () => {
   for (const empty of [undefined, null, '', 0]) assert.equal(typeof safeError(empty), 'string')
+})
+
+// ---- describeError -------------------------------------------------------
+// The four shapes Node's fetch produces, measured against undici, plus none.
+
+test('describeError leaves an error without a cause as its message', () => {
+  assert.equal(describeError(new Error('github GET buckets.json → 502')), 'github GET buckets.json → 502')
+})
+
+test('describeError appends the cause message, without repeating a code it already holds', () => {
+  const cause = Object.assign(new Error('getaddrinfo ENOTFOUND api.github.com'), { code: 'ENOTFOUND' })
+  assert.equal(
+    describeError(new TypeError('fetch failed', { cause })),
+    'fetch failed — getaddrinfo ENOTFOUND api.github.com',
+  )
+})
+
+test('describeError names the code when the cause message does not', () => {
+  const cause = Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' })
+  assert.equal(
+    describeError(new TypeError('fetch failed', { cause })),
+    'fetch failed — UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error',
+  )
+})
+
+test('describeError reads the first attempt of an empty AggregateError cause', () => {
+  // Node 22 tries every address of a host; when all fail, the cause is an
+  // AggregateError whose own message is empty.
+  const cause = Object.assign(
+    new AggregateError([new Error('connect ETIMEDOUT 140.82.112.6:443'), new Error('connect ENETUNREACH ::1')], ''),
+    { code: 'ETIMEDOUT' },
+  )
+  assert.equal(
+    describeError(new TypeError('fetch failed', { cause })),
+    'fetch failed — connect ETIMEDOUT 140.82.112.6:443',
+  )
+})
+
+test('describeError accepts a cause that is a plain value, and a thrown non-error', () => {
+  assert.equal(describeError(new Error('fetch failed', { cause: 'socket hang up' })), 'fetch failed — socket hang up')
+  assert.equal(typeof describeError(undefined), 'string')
+  assert.equal(describeError('plain string'), 'plain string')
 })
 
 // ---------------------------------------------------------------------------
