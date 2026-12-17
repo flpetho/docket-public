@@ -456,3 +456,20 @@ export function redactSecrets(message) {
 export function safeError(message) {
   return redactSecrets(message).slice(0, 300)
 }
+
+/**
+ * An error's message plus what caused it. Node's fetch throws a bare "fetch
+ * failed" and keeps the reason (ENOTFOUND, ECONNRESET, a timeout) in `cause`,
+ * so a log of the message alone cannot tell a DNS failure from a dropped
+ * connection. Not redacted: pass the result through safeError.
+ */
+export function describeError(error) {
+  const message = error?.message ?? String(error)
+  const cause = error?.cause
+  if (cause == null) return message
+  // Node 22 tries every address of a host; when all fail, the cause is an
+  // AggregateError with an empty message and the attempts in `errors`.
+  const detail = cause.message || cause.errors?.[0]?.message || cause.code || String(cause)
+  const code = cause.code && !detail.includes(cause.code) ? `${cause.code}: ` : ''
+  return `${message} — ${code}${detail}`
+}
